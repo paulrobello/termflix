@@ -185,12 +185,31 @@ jobs:
           path: release-binaries/termflix-macos-aarch64
           retention-days: 1
 
+  # Packaging gates before anything publishes: the packaged crate is what a
+  # cargo install consumer gets, and `cargo publish --dry-run` builds the git
+  # checkout, so neither sees packaging drift. Runs in parallel with the
+  # builds and blocks both publish jobs.
+  release-gates:
+    name: Release packaging gates
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@02cb101ec7c40f2c49e1d9714d64511d8e1b74de # pinned 2026-09-27
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+
+      - name: Package checks (include list + crates.io comparison)
+        run: make check-release-gates
+
   # Publish to crates.io
   publish-crates:
     name: Publish to crates.io
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [test, build-linux-arm64, build-linux-x86_64, build-windows-x86_64, build-macos-x86_64, build-macos-arm64]
+    needs: [release-gates, test, build-linux-arm64, build-linux-x86_64, build-windows-x86_64, build-macos-x86_64, build-macos-arm64]
     steps:
       - uses: actions/checkout@v7
 
@@ -208,24 +227,29 @@ jobs:
       - name: Dry run publish
         run: cargo publish --dry-run
 
+      # The release-gates job ran the same check earlier; repeat it here so the
+      # state that decides publish-vs-skip is read in the same job that
+      # publishes, not carried across jobs.
+      - name: Check the packaged crate against crates.io
+        id: packaged
+        run: python3 scripts/check_published_crate.py --github-output "$GITHUB_OUTPUT"
+
       - name: Publish to crates.io
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
         run: |
-          # Publish; tolerate ONLY the "already published" error so re-running a
-          # release for an already-published version is idempotent. Any other
-          # failure (auth, network, validation, packaging) fails the job loudly
-          # instead of being silently swallowed.
-          if ! output=$(cargo publish 2>&1); then
-            if echo "$output" | grep -qiE 'already (exists|been published)'; then
-              echo "::notice::Version already published on crates.io — treating as success."
-              exit 0
-            fi
-            echo "$output"
-            echo "::error::cargo publish failed for a reason other than 'already published' (see output above)."
-            exit 1
+          VERSION="${{ steps.version.outputs.version }}"
+          # Skip only when the packaged crate is byte-identical to what
+          # crates.io already holds at this version, so re-running a release
+          # for an already-published version is idempotent. The gate failed
+          # the job on STALE (published with different files) and on any
+          # cargo or network failure (exit 2), so reaching here means NEW or
+          # IDENTICAL; publish unconditionally on NEW.
+          if [ "${{ steps.packaged.outputs.state }}" = "IDENTICAL" ]; then
+            echo "::notice::termflix $VERSION is already on crates.io and the packaged crate matches it — nothing to publish."
+            exit 0
           fi
-          echo "$output"
+          cargo publish
 
       - name: Verify publish landed on crates.io
         run: |
@@ -249,7 +273,7 @@ jobs:
     name: Create GitHub Release
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [test, build-linux-arm64, build-linux-x86_64, build-windows-x86_64, build-macos-x86_64, build-macos-arm64]
+    needs: [release-gates, test, build-linux-arm64, build-linux-x86_64, build-windows-x86_64, build-macos-x86_64, build-macos-arm64]
     permissions:
       contents: write
     steps:

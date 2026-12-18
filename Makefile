@@ -1,4 +1,4 @@
-.PHONY: build release run test lint fmt fmt-check typecheck checkall hooks install clean deploy ci gallery grind-start grind-start-anthropic grind-start-zai grind-start-grok grind-start-codex grind-start-omp grind-stop grind-clean-logs
+.PHONY: build release run test lint fmt fmt-check typecheck checkall hooks check-package-include check-published check-release-gates install clean deploy ci gallery grind-start grind-start-anthropic grind-start-zai grind-start-grok grind-start-codex grind-start-omp grind-stop grind-clean-logs
 
 build:
 	cargo build
@@ -25,6 +25,31 @@ typecheck:
 	cargo check
 
 checkall: fmt-check lint typecheck test build
+
+# Release gates: the packaged crate is what a cargo install consumer gets, and
+# CI and `cargo publish --dry-run` both build the git checkout, so neither sees
+# packaging drift. check-package-include keeps the [package] include list the
+# one thing deciding what ships (the published 0.8.0 shipped agent hook
+# configs, workflows, docs and a screenshot); check-published fails when the
+# declared version is already on crates.io with different files (the tree was
+# 50 commits past the published 0.8.0 at the same version).
+check-package-include:
+	@command -v python3 >/dev/null 2>&1 || { \
+		echo "python3 not found; it is required by scripts/check_package_include.py"; \
+		exit 1; \
+	}
+	python3 -I scripts/test_check_package_include.py
+	python3 -I scripts/check_package_include.py
+
+check-published:
+	@command -v python3 >/dev/null 2>&1 || { \
+		echo "python3 not found; it is required by scripts/check_published_crate.py"; \
+		exit 1; \
+	}
+	python3 -I scripts/test_check_published_crate.py
+	python3 -I scripts/check_published_crate.py
+
+check-release-gates: check-package-include check-published
 
 # Point git at the repo's hooks dir so .githooks/pre-commit actually runs.
 hooks:
