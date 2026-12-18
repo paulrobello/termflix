@@ -407,8 +407,14 @@ impl LzwEncoder {
         for &byte in &indices[1..] {
             // Look up (current_prefix, byte) in table
             let mut found = None;
-            for code in (self.eoi_code as usize + 1)..self.next_code as usize {
-                if let Some(ref entry) = self.table[code]
+            for (code, slot) in self
+                .table
+                .iter()
+                .enumerate()
+                .take(self.next_code as usize)
+                .skip(self.eoi_code as usize + 1)
+            {
+                if let Some(entry) = slot
                     && entry.prefix == current
                     && entry.byte == byte
                 {

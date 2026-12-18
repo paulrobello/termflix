@@ -177,8 +177,12 @@ impl Animation for Sandstorm {
         }
 
         // Draw dunes
-        for x in 0..self.width.min(canvas.width) {
-            let dune_h = self.dunes[x];
+        for (x, &dune_h) in self
+            .dunes
+            .iter()
+            .enumerate()
+            .take(self.width.min(canvas.width))
+        {
             let top = (h - dune_h) as usize;
             for y in top..canvas.height {
                 let depth = (y - top) as f64 / dune_h.max(1.0);

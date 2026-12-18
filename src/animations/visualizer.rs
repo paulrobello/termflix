@@ -125,8 +125,8 @@ impl Animation for Visualizer {
 
         // Reflection at bottom (subtle)
         let reflect_h = (h / 6).min(5);
-        for i in 0..bar_count {
-            let bar_height = (self.bars[i] * h as f64) as usize;
+        for (i, &bar_val) in self.bars.iter().enumerate().take(bar_count) {
+            let bar_height = (bar_val * h as f64) as usize;
             let bar_x = i * bar_width;
 
             for dy in 0..reflect_h.min(bar_height) {
